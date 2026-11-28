@@ -68,23 +68,39 @@ export async function apiRequest<T = any>(
   }
 
   const url = endpoint.startsWith("http") ? endpoint : `${getApiBaseUrl()}${endpoint}`;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 120000);
+  const isFormData = options.body instanceof FormData;
+  const maxAttempts = isFormData ? 3 : 12;
 
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      ...options,
-      headers,
-      signal: options.signal ?? controller.signal,
-    });
-  } catch (err: any) {
-    if (err?.name === "AbortError") {
-      throw new ApiError(408, "Request timed out while waiting for the AI engine.");
+  let response: Response | null = null;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 90000);
+
+    try {
+      response = await fetch(url, {
+        ...options,
+        headers,
+        signal: options.signal ?? controller.signal,
+      });
+      if (![502, 503, 504].includes(response.status) || attempt === maxAttempts - 1) {
+        break;
+      }
+    } catch (err: any) {
+      if (err?.name === "AbortError") {
+        throw new ApiError(408, "Request timed out while waiting for the server to wake up.");
+      }
+      if (attempt === maxAttempts - 1 || options.signal?.aborted) {
+        throw err;
+      }
+    } finally {
+      clearTimeout(timeoutId);
     }
-    throw err;
-  } finally {
-    clearTimeout(timeoutId);
+
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+  }
+
+  if (!response) {
+    throw new ApiError(503, "Server is waking up from sleep. Please try again in a few seconds.");
   }
 
   if (response.status === 401 && typeof window !== "undefined") {
@@ -96,7 +112,10 @@ export async function apiRequest<T = any>(
   }
 
   if (!response.ok) {
-    let errorDetail = "An unexpected error occurred.";
+    let errorDetail =
+      [502, 503, 504].includes(response.status)
+        ? "Server is waking up on Render Free Tier. Please try again in a few seconds."
+        : "An unexpected error occurred.";
     let errorData = null;
     try {
       errorData = await response.json();

@@ -46,3 +46,5 @@ services:
         value: 20.11.1
       - key: BACKEND_INTERNAL_URL
         value: https://resumeiq-backend-so9j.onrender.com
+      - key: NEXT_PUBLIC_API_URL
+        value: https://resumeiq-backend-so9j.onrender.com/api

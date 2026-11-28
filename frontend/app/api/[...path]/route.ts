@@ -38,7 +38,7 @@ async function proxyRequest(
 
   try {
     let upstream: Response | null = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 8; attempt++) {
       try {
         upstream = await fetch(targetUrl, {
           method,
@@ -47,20 +47,27 @@ async function proxyRequest(
           redirect: "manual",
           signal: AbortSignal.timeout(90000),
         });
-        if (upstream.status !== 502 && upstream.status !== 503) {
+        if (![502, 503, 504].includes(upstream.status)) {
           break;
         }
       } catch (innerErr) {
-        if (attempt === 1) throw innerErr;
+        if (attempt === 7) throw innerErr;
       }
-      await new Promise((r) => setTimeout(r, 2000));
+      await new Promise((r) => setTimeout(r, 4000));
     }
     if (!upstream) {
       throw new Error("Empty upstream response");
     }
 
+    const contentType = upstream.headers.get("content-type") || "";
+    if ([502, 503, 504].includes(upstream.status) && !contentType.includes("application/json")) {
+      return NextResponse.json(
+        { detail: "Backend server is waking up from Render sleep. Please try again in a few seconds." },
+        { status: upstream.status }
+      );
+    }
+
     const responseHeaders = new Headers();
-    const contentType = upstream.headers.get("content-type");
     if (contentType) responseHeaders.set("content-type", contentType);
     const requestId = upstream.headers.get("x-request-id");
     if (requestId) responseHeaders.set("x-request-id", requestId);
